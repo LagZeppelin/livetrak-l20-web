@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { MONITOR_MIXES, type MonitorMixId } from '@/lib/mixer'
 import { phoneParam } from '@/lib/utils'
 import { useMixerStore } from '@/state/mixerStore'
+import keepAwake from './assets/keep-awake.mp4?inline'
 import { ChannelDetail } from './screens/ChannelDetail'
 import { MasterDetail } from './screens/MasterDetail'
 import { Console, FxReturns, MasterStrip, MonitorPanel, STRIP_W } from './screens/Console'
@@ -23,8 +24,18 @@ export default function App() {
   useEffect(() => {
     // keep the screen awake while the mixer is open; the lock drops when the tab hides, so take it again
     let lock: WakeLockSentinel | undefined
+    // iOS ignores the wake lock in apps started from the home screen (before iOS 18.4) but stays awake while a video
+    // plays; inlined as a data URL because iOS won't play video from a server without range requests (the Pi's)
+    const video = Object.assign(document.createElement('video'), {
+      src: keepAwake,
+      muted: true,
+      loop: true,
+      playsInline: true,
+    })
     const take = () => {
-      if (document.visibilityState !== 'visible' || (lock && !lock.released)) return
+      if (document.visibilityState !== 'visible') return
+      if (video.paused) video.play().catch(() => {}) // may need a tap first: pointerdown below tries again
+      if (lock && !lock.released) return
       navigator.wakeLock
         ?.request('screen')
         .then((l) => (lock = l))
@@ -38,6 +49,7 @@ export default function App() {
       document.removeEventListener('visibilitychange', take)
       document.removeEventListener('pointerdown', take)
       void lock?.release()
+      video.pause()
     }
   }, [])
   if (MONITOR_MIXES.includes(phoneMix)) return <Phone mix={phoneMix} />
