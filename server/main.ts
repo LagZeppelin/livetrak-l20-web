@@ -19,6 +19,8 @@ import { Hub } from './hub'
 import { route } from './portal'
 
 const PORT = Number(process.env.PORT ?? 8080)
+/** A browser that misses a ping for this long is counted as gone. */
+const PING_MS = 10_000
 const DATA_DIR = process.env.DATA_DIR ?? 'data'
 const WEB_DIR = new URL('../dist/', import.meta.url).pathname
 const DEVICES_FILE = join(DATA_DIR, 'devices.json')
@@ -128,7 +130,18 @@ new WebSocketServer({ server: http, path: '/ws' }).on('connection', (ws) => {
   }
   hub.join(client)
   ws.on('message', (data) => hub.receive(client, data.toString()))
-  ws.on('close', () => hub.leave(client))
+  // an iPad in standby never says goodbye; without a ping its dead connection would linger and eat WLAN time
+  let alive = true
+  ws.on('pong', () => (alive = true))
+  const ping = setInterval(() => {
+    if (!alive) return ws.terminate()
+    alive = false
+    ws.ping()
+  }, PING_MS)
+  ws.on('close', () => {
+    clearInterval(ping)
+    hub.leave(client)
+  })
 })
 
 http.listen(PORT, () => console.log(`L-20 Hub läuft: http://localhost:${PORT}`))

@@ -120,6 +120,9 @@ export class Hub {
         return this.broadcast(e)
       }
       // a move on the L-20 itself knows nothing of our stereo links, so the partner is sent along here
+      // a late echo of a value the hub already holds changes nothing: passing it on (and its stereo partner back to the
+      // L-20) is what made linked channels ping-pong with the desk forever
+      if (JSON.stringify(applyCommand(this.mixer, e)) === JSON.stringify(this.mixer)) return
       const partner = partnerCommand(this.mixer, e)
       for (const cmd of partner ? [e, partner] : [e]) {
         this.mixer = applyCommand(this.mixer, cmd)

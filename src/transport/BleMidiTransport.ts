@@ -73,8 +73,11 @@ async function openWebBluetooth(): Promise<BleLink> {
   }
 }
 
-/** The L-20 echoes every command; echoes of values we sent this recently are dropped so a drag doesn't jitter. */
-const ECHO_MS = 400
+/**
+ * The L-20 echoes every command; echoes of values we sent this recently are dropped so a drag doesn't jitter.
+ * Generous, because on the Pi WLAN and Bluetooth share one radio and echoes can come back a second or more later.
+ */
+const ECHO_MS = 2000
 
 /**
  * Talks to a real L-20 (BTA-1): from Chrome/Edge via Web Bluetooth (connect() must run from a click),
