@@ -14,12 +14,14 @@ const RETRY_MS = [500, 1000, 2000, 5000]
 
 /**
  * Browser side of the Pi hub (iPad and phones): one WebSocket to /ws on the server that served the page.
- * Reconnects by itself when the WLAN drops; the hub then sends the full state again.
+ * Reconnects by itself when the WLAN drops, and every time the page comes back from standby (a socket that slept may
+ * look open but be dead); the hub then sends the full state again.
  */
 export class HubTransport implements IMixerTransport {
   private ws: WebSocket | null = null
   private wanted = false
   private tries = 0
+  private retry: ReturnType<typeof setTimeout> | undefined
   private listeners = new Set<(e: MixerEvent) => void>()
   private deviceListeners = new Set<(d: Device[]) => void>()
   private statusListeners = new Set<(s: ConnectionStatus) => void>()
@@ -29,10 +31,17 @@ export class HubTransport implements IMixerTransport {
 
   constructor(hello: { id: string; phone: boolean }) {
     this.hello = hello
+    globalThis.document?.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && this.wanted) this.connect().catch(() => {})
+    })
   }
 
   connect(): Promise<void> {
     this.wanted = true
+    clearTimeout(this.retry)
+    // never two sockets at once: the old one would deliver this device's own changes back to it, late
+    this.drop()
+    this.setStatus('connecting')
     return new Promise((resolve, reject) => {
       const ws = (this.ws = new WebSocket(
         `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`,
@@ -49,15 +58,15 @@ export class HubTransport implements IMixerTransport {
         if (this.ws !== ws || !this.wanted) return
         this.setStatus('connecting')
         const wait = RETRY_MS[Math.min(this.tries++, RETRY_MS.length - 1)]
-        setTimeout(() => this.wanted && this.connect().catch(() => {}), wait)
+        this.retry = setTimeout(() => this.wanted && this.connect().catch(() => {}), wait)
       }
     })
   }
 
   async disconnect(): Promise<void> {
     this.wanted = false
-    this.ws?.close()
-    this.ws = null
+    clearTimeout(this.retry)
+    this.drop()
     this.setStatus('disconnected')
   }
 
@@ -89,6 +98,13 @@ export class HubTransport implements IMixerTransport {
   onStatus(listener: (s: ConnectionStatus) => void): () => void {
     this.statusListeners.add(listener)
     return () => this.statusListeners.delete(listener)
+  }
+
+  private drop() {
+    const old = this.ws
+    this.ws = null
+    if (old) old.onmessage = null
+    old?.close()
   }
 
   private post(msg: ClientMessage) {

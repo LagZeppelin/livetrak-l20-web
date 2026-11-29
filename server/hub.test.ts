@@ -77,6 +77,19 @@ test('a move on the L-20 itself goes to all browsers, with the stereo partner ad
   expect(ipad.got.slice(-2).map((m) => 'ch' in m && m.ch)).toEqual([3, 4])
 })
 
+test('a late echo from the L-20 of a linked channel does not ping-pong forever', () => {
+  const { l20, sent, desk } = fakeL20()
+  const hub = new Hub(l20)
+  const ipad = browser()
+  hub.join(ipad)
+  say(hub, ipad, { type: 'mixer', cmd: { type: 'link', ch: 3, linked: true } })
+  desk({ type: 'eq', ch: 3, patch: { lowCutHz: 120 } })
+  // the L-20 echoes what the hub sent too late for the echo filter, again and again
+  for (let i = 0; i < 10 && sent.length; i++) desk(sent.shift()!)
+  expect(sent).toEqual([])
+  expect(hub.mixer.channels[3].eq.lowCutHz).toBe(120)
+})
+
 test('malformed messages are ignored', () => {
   for (const raw of [
     'nope',
