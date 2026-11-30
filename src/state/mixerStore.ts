@@ -7,7 +7,12 @@ import {
   type Mixer,
   type MixerCommand,
 } from '@/lib/mixer'
-import { profileCommands, type Profile } from '@/lib/profile'
+import {
+  applyProfileCommand,
+  profileCommands,
+  type Profile,
+  type ProfileCommand,
+} from '@/lib/profile'
 import { randomId } from '@/lib/utils'
 import type { ConnectionStatus } from '@/transport/types'
 import { hub, source, transport } from './connection'
@@ -26,7 +31,7 @@ interface MixerState {
   /** Applies a change locally and sends it to the mixer, mirroring it onto a stereo partner. */
   dispatch: (command: MixerCommand) => void
   toggleVisible: (ch: number) => void
-  /** Saved mixer settings, newest last. Kept in this browser for now; moves to the Pi hub later. */
+  /** Saved mixer settings, newest last. On the Pi they live there (this browser keeps a copy); otherwise only in this browser. */
   profiles: Profile[]
   /** Profile offered after connecting to the L-20, or null. */
   defaultProfileId: string | null
@@ -37,6 +42,12 @@ interface MixerState {
   setDefaultProfile: (id: string | null) => void
   /** Sends every setting of the profile to the mixer. */
   loadProfile: (id: string) => void
+}
+
+/** Via the Pi every profile change goes there and comes back to every iPad; without it, it stays in this browser. */
+function changeProfiles(cmd: ProfileCommand) {
+  if (hub) hub.sendProfile(cmd)
+  else useMixerStore.setState((s) => applyProfileCommand(s, cmd))
 }
 
 export const useMixerStore = create<MixerState>()(
@@ -83,20 +94,14 @@ export const useMixerStore = create<MixerState>()(
           savedAt: new Date().toISOString(),
           mixer: get().mixer,
         }
-        set((s) => ({
-          profiles: id
-            ? s.profiles.map((p) => (p.id === id ? profile : p))
-            : [...s.profiles, profile],
-        }))
+        changeProfiles({ type: 'save', profile })
       },
-      renameProfile: (id, name) =>
-        set((s) => ({ profiles: s.profiles.map((p) => (p.id === id ? { ...p, name } : p)) })),
-      deleteProfile: (id) =>
-        set((s) => ({
-          profiles: s.profiles.filter((p) => p.id !== id),
-          defaultProfileId: s.defaultProfileId === id ? null : s.defaultProfileId,
-        })),
-      setDefaultProfile: (id) => set({ defaultProfileId: id }),
+      renameProfile: (id, name) => {
+        const p = get().profiles.find((q) => q.id === id)
+        if (p) changeProfiles({ type: 'save', profile: { ...p, name } })
+      },
+      deleteProfile: (id) => changeProfiles({ type: 'delete', id }),
+      setDefaultProfile: (id) => changeProfiles({ type: 'default', id }),
       loadProfile: (id) => {
         const profile = get().profiles.find((p) => p.id === id)
         if (!profile) return
@@ -133,3 +138,25 @@ transport.onEvent((event) => {
 })
 
 hub?.onStatus((status) => useMixerStore.setState({ status }))
+
+const MOVED = 'l20-profiles-on-pi'
+
+// Profiles saved in this browser before they lived on the Pi (Nov 30) move there once. Until the Pi holds them all,
+// this browser's copy is kept, so a dropped connection loses nothing; after that it only mirrors the Pi.
+if (hub) {
+  const pi = hub
+  pi.onProfiles((list) => {
+    if (!globalThis.localStorage?.getItem(MOVED)) {
+      const { profiles, defaultProfileId } = useMixerStore.getState()
+      const missing = profiles.filter((p) => !list.profiles.some((q) => q.id === p.id))
+      if (missing.length) {
+        for (const profile of missing) pi.sendProfile({ type: 'save', profile })
+        if (defaultProfileId && !list.defaultProfileId)
+          pi.sendProfile({ type: 'default', id: defaultProfileId })
+        return // the Pi answers each save with the grown list
+      }
+      globalThis.localStorage?.setItem(MOVED, '1')
+    }
+    useMixerStore.setState(list)
+  })
+}

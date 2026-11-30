@@ -1,12 +1,14 @@
 import { applyDeviceCommand, type Device, type DeviceCommand } from '@/lib/devices'
 import {
   applyCommand,
+  CHANNEL_COUNT,
   createMixer,
   MONITOR_MIXES,
   partnerCommand,
   type Mixer,
   type MixerCommand,
 } from '@/lib/mixer'
+import { applyProfileCommand, type ProfileCommand, type ProfileList } from '@/lib/profile'
 import type {
   ClientMessage,
   HubMessage,
@@ -50,6 +52,27 @@ const flat = (v: unknown) =>
       (x) => scalar(x) || (Array.isArray(x) && x.every((n) => typeof n === 'number')),
     ))
 
+const isId = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 100
+
+/** A profile is a whole mixer state, too deep for the flat check; it must at least look like one, or loading it would crash the iPad. */
+function isProfileCommand(cmd: unknown): cmd is ProfileCommand {
+  if (!isObj(cmd)) return false
+  if (cmd.type === 'delete') return isId(cmd.id)
+  if (cmd.type === 'default') return cmd.id === null || isId(cmd.id)
+  const p = cmd.profile
+  return (
+    cmd.type === 'save' &&
+    isObj(p) &&
+    isId(p.id) &&
+    typeof p.name === 'string' &&
+    p.name.length <= 100 &&
+    typeof p.savedAt === 'string' &&
+    isObj(p.mixer) &&
+    Array.isArray(p.mixer.channels) &&
+    p.mixer.channels.length === CHANNEL_COUNT
+  )
+}
+
 /** Parses what a browser sent; anything malformed is null and ignored. */
 export function parseClientMessage(raw: string): ClientMessage | null {
   let m: unknown
@@ -63,6 +86,7 @@ export function parseClientMessage(raw: string): ClientMessage | null {
     return typeof m.id === 'string' && m.id.length <= 100 && typeof m.phone === 'boolean'
       ? (m as ClientMessage)
       : null
+  if (m.type === 'profile') return isProfileCommand(m.cmd) ? (m as ClientMessage) : null
   const cmd = m.cmd
   if (!isObj(cmd) || !Object.values(cmd).every((v) => scalar(v) || flat(v))) return null
   if (m.type === 'mixer' && MIXER_TYPES.has(cmd.type as MixerCommand['type']))
@@ -97,6 +121,7 @@ export function mayChangeDevices(client: Client, cmd: DeviceCommand): boolean {
 export class Hub {
   mixer: Mixer = createMixer()
   devices: Device[]
+  profiles: ProfileList
   link: L20Link = { state: 'searching', since: Date.now() }
   /** The last LOG_LINES lines of the server log, for the admin panel. */
   log: PiLogLine[] = []
@@ -104,15 +129,21 @@ export class Hub {
   private l20: IMixerTransport
   /** Called after the phone list changed, e.g. to save it. */
   private onDevices: (devices: Device[]) => void
+  /** Called after a profile changed, e.g. to save the list. */
+  private onProfiles: (profiles: ProfileList) => void
 
   constructor(
     l20: IMixerTransport,
     devices: Device[] = [],
     onDevices: (devices: Device[]) => void = () => {},
+    profiles: ProfileList = { profiles: [], defaultProfileId: null },
+    onProfiles: (profiles: ProfileList) => void = () => {},
   ) {
     this.l20 = l20
     this.devices = devices
     this.onDevices = onDevices
+    this.profiles = profiles
+    this.onProfiles = onProfiles
     l20.onEvent((e) => {
       if (e.type === 'meters') return this.broadcast(e)
       if (e.type === 'snapshot') {
@@ -149,13 +180,21 @@ export class Hub {
       if (msg.type === 'hello') {
         client.id = msg.id
         client.phone = msg.phone
-        if (!msg.phone) client.send({ type: 'pi', link: this.link, log: this.log })
+        if (msg.phone) return
+        client.send({ type: 'pi', link: this.link, log: this.log })
+        client.send({ type: 'profiles', ...this.profiles })
       } else if (msg.type === 'mixer') {
         if (!mayChangeMixer(client, this.devices, msg.cmd)) return
         this.mixer = applyCommand(this.mixer, msg.cmd)
         this.l20.send(msg.cmd)
         // the sender already shows it (and already sent the stereo partner); echoing it back would jitter a drag
         this.broadcast(msg.cmd, client)
+      } else if (msg.type === 'profile') {
+        // profiles are the iPad's (FOH) business; browsers before their hello count as phones
+        if (client.phone !== false) return
+        this.profiles = applyProfileCommand(this.profiles, msg.cmd)
+        this.onProfiles(this.profiles)
+        this.toAdmins({ type: 'profiles', ...this.profiles })
       } else {
         if (!mayChangeDevices(client, msg.cmd)) return
         this.devices = applyDeviceCommand(this.devices, msg.cmd)

@@ -1,10 +1,10 @@
 /**
  * The Pi hub: serves the built web app and keeps every browser in sync over a WebSocket (/ws).
- * Start: npm run build && npm start   (PORT, default 8080; DATA_DIR for the saved phone list, default ./data;
+ * Start: npm run build && npm start   (PORT, default 8080; DATA_DIR for the saved phone list and profiles, default ./data;
  * talks to the real L-20 over Bluetooth when BlueZ/D-Bus is there (the Pi), otherwise runs the demo mixer;
  * L20=ble or L20=demo forces one)
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { hostname } from 'node:os'
@@ -12,6 +12,7 @@ import { extname, join, normalize } from 'node:path'
 import { format } from 'node:util'
 import { WebSocketServer } from 'ws'
 import type { Device } from '@/lib/devices'
+import type { ProfileList } from '@/lib/profile'
 import { BleMidiTransport } from '@/transport/BleMidiTransport'
 import { MockMixerTransport } from '@/transport/MockMixerTransport'
 import { openBlueZ } from './ble'
@@ -24,6 +25,7 @@ const PING_MS = 10_000
 const DATA_DIR = process.env.DATA_DIR ?? 'data'
 const WEB_DIR = new URL('../dist/', import.meta.url).pathname
 const DEVICES_FILE = join(DATA_DIR, 'devices.json')
+const PROFILES_FILE = join(DATA_DIR, 'profiles.json')
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -35,12 +37,20 @@ const TYPES: Record<string, string> = {
   '.json': 'application/json',
 }
 
-function loadDevices(): Device[] {
+/** First start, or the file is unreadable: phones simply pick their mix again, and there are no profiles yet. */
+function load<T>(file: string, empty: T): T {
   try {
-    return JSON.parse(readFileSync(DEVICES_FILE, 'utf8')) as Device[]
+    return JSON.parse(readFileSync(file, 'utf8')) as T
   } catch {
-    return [] // first start, or the file is unreadable: phones simply pick their mix again
+    return empty
   }
+}
+
+/** Writes a new file and then swaps it in, so a power cut mid-write never leaves a broken file (and lost profiles). */
+function save(file: string, data: unknown) {
+  mkdirSync(DATA_DIR, { recursive: true })
+  writeFileSync(`${file}.tmp`, JSON.stringify(data, null, 2))
+  renameSync(`${file}.tmp`, file)
 }
 
 // the real L-20 wherever BlueZ is reachable (the Pi, however it was started); L20=demo or L20=ble forces a mode
@@ -57,10 +67,13 @@ const l20 = BLE
       }),
     )
   : new MockMixerTransport()
-const hub = new Hub(l20, loadDevices(), (devices) => {
-  mkdirSync(DATA_DIR, { recursive: true })
-  writeFileSync(DEVICES_FILE, JSON.stringify(devices, null, 2))
-})
+const hub = new Hub(
+  l20,
+  load<Device[]>(DEVICES_FILE, []),
+  (devices) => save(DEVICES_FILE, devices),
+  load<ProfileList>(PROFILES_FILE, { profiles: [], defaultProfileId: null }),
+  (profiles) => save(PROFILES_FILE, profiles),
+)
 
 // every server log line also goes to the admin panel on the iPad (still to the journal as before)
 for (const [name, error] of [

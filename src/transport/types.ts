@@ -1,5 +1,6 @@
 import type { Mixer, MixerCommand } from '@/lib/mixer'
 import type { Device, DeviceCommand } from '@/lib/devices'
+import type { ProfileCommand, ProfileList } from '@/lib/profile'
 
 export type ConnectionStatus = 'disconnected' | 'connecting' | 'connected'
 
@@ -47,9 +48,12 @@ export type HubMessage =
   | MixerEvent
   | { type: 'devices'; devices: Device[] }
   | { type: 'pi'; link?: L20Link; log?: PiLogLine[] }
+  /** iPad only (phones have no profiles): after hello and after every change. */
+  | ({ type: 'profiles' } & ProfileList)
 
 /** What a browser sends to the Pi. hello comes first and says who it is. */
 export type ClientMessage =
   | { type: 'hello'; id: string; phone: boolean }
   | { type: 'mixer'; cmd: MixerCommand }
   | { type: 'device'; cmd: DeviceCommand }
+  | { type: 'profile'; cmd: ProfileCommand }

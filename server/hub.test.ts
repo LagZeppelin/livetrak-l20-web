@@ -116,7 +116,7 @@ test('only the iPad gets the L-20 link and the server log, phones never', () => 
   hub.join(phone)
   say(hub, ipad, { type: 'hello', id: 'ipad', phone: false })
   say(hub, phone, { type: 'hello', id: 'p1', phone: true })
-  expect(ipad.got.at(-1)).toMatchObject({ type: 'pi', log: [{ text: 'vor dem iPad' }] })
+  expect(ipad.got.at(-2)).toMatchObject({ type: 'pi', log: [{ text: 'vor dem iPad' }] })
   hub.setLink({ state: 'connected' })
   hub.addLog('Kein L-20 gefunden', true)
   expect(ipad.got.at(-2)).toMatchObject({ type: 'pi', link: { state: 'connected' } })
@@ -125,4 +125,38 @@ test('only the iPad gets the L-20 link and the server log, phones never', () => 
     log: [{ text: 'Kein L-20 gefunden', error: true }],
   })
   expect(phone.got.some((m) => m.type === 'pi')).toBe(false)
+})
+
+test('profiles live on the Pi: the iPad saves, renames and deletes them, phones never see or touch them', () => {
+  const saved: unknown[] = []
+  const hub = new Hub(
+    fakeL20().l20,
+    [],
+    () => {},
+    undefined,
+    (p) => saved.push(p),
+  )
+  const ipad = browser()
+  const phone = browser()
+  hub.join(ipad)
+  hub.join(phone)
+  say(hub, ipad, { type: 'hello', id: 'i1', phone: false })
+  say(hub, phone, { type: 'hello', id: 'p1', phone: true })
+  expect(ipad.got.at(-1)).toEqual({ type: 'profiles', profiles: [], defaultProfileId: null })
+
+  const profile = { id: 'a', name: 'Probe', savedAt: '2026-11-30', mixer: hub.mixer }
+  say(hub, phone, { type: 'profile', cmd: { type: 'save', profile } })
+  say(hub, ipad, { type: 'profile', cmd: { type: 'save', profile: { ...profile, mixer: {} } } })
+  expect(saved).toEqual([])
+
+  say(hub, ipad, { type: 'profile', cmd: { type: 'save', profile } })
+  say(hub, ipad, { type: 'profile', cmd: { type: 'default', id: 'a' } })
+  say(hub, ipad, { type: 'profile', cmd: { type: 'save', profile: { ...profile, name: 'Gig' } } })
+  expect(hub.profiles).toEqual({ profiles: [{ ...profile, name: 'Gig' }], defaultProfileId: 'a' })
+  expect(saved.at(-1)).toEqual(hub.profiles)
+  expect(ipad.got.at(-1)).toEqual({ type: 'profiles', ...hub.profiles })
+
+  say(hub, ipad, { type: 'profile', cmd: { type: 'delete', id: 'a' } })
+  expect(hub.profiles).toEqual({ profiles: [], defaultProfileId: null })
+  expect(phone.got.some((m) => m.type === 'profiles')).toBe(false)
 })
