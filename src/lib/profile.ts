@@ -8,6 +8,35 @@ export interface Profile {
   mixer: Mixer
 }
 
+/** The saved profiles and which one is offered after connecting. Kept on the Pi (data/profiles.json), so updates never touch them. */
+export interface ProfileList {
+  profiles: Profile[]
+  defaultProfileId: string | null
+}
+
+/** save adds a profile or replaces the one with the same id (also used to rename). */
+export type ProfileCommand =
+  | { type: 'save'; profile: Profile }
+  | { type: 'delete'; id: string }
+  | { type: 'default'; id: string | null }
+
+export function applyProfileCommand(list: ProfileList, cmd: ProfileCommand): ProfileList {
+  const { profiles, defaultProfileId } = list
+  if (cmd.type === 'default') return { profiles, defaultProfileId: cmd.id }
+  if (cmd.type === 'delete')
+    return {
+      profiles: profiles.filter((p) => p.id !== cmd.id),
+      defaultProfileId: defaultProfileId === cmd.id ? null : defaultProfileId,
+    }
+  const p = cmd.profile
+  return {
+    profiles: profiles.some((q) => q.id === p.id)
+      ? profiles.map((q) => (q.id === p.id ? p : q))
+      : [...profiles, p],
+    defaultProfileId,
+  }
+}
+
 const CHANNEL_KEYS = ['name', 'color', 'fader', 'mute', 'solo', 'pan', 'phase'] as const
 const EQ_KEYS = ['on', 'lowCut', 'lowCutHz', 'low', 'midGain', 'midFreq', 'high'] as const
 

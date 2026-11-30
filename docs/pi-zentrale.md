@@ -14,6 +14,7 @@ L-20 ──Bluetooth (BLE-MIDI)── Raspberry Pi 5 ──WLAN── iPad (FOH)
 - **Rechte werden auf dem Pi geprüft**: Ein Handy ändert nur seinen eigenen Mix (Sends, Mix-Fader, Mute, FX-Returns),
   außer der Admin hat ihm „Ganzes Pult“ gegeben. Handys dürfen sich nur selbst anmelden und einen freien Mix wählen.
 - **Handy-Liste** wird in `data/devices.json` gespeichert und übersteht einen Neustart.
+- **Profile** liegen in `data/profiles.json` auf dem Pi, nur das iPad sieht und ändert sie. Updates (auch `pi/update-vom-mac.sh`) lassen `data/` in Ruhe. Jedes iPad behält eine Kopie; Profile, die ein Browser noch von früher hat, lädt er einmal auf den Pi.
 
 ## Lokal ausprobieren (ohne Pi, mit Demo-Mixer)
 

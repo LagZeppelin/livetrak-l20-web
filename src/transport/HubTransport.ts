@@ -1,5 +1,6 @@
 import type { Device, DeviceCommand } from '@/lib/devices'
 import type { MixerCommand } from '@/lib/mixer'
+import type { ProfileCommand, ProfileList } from '@/lib/profile'
 import type {
   ClientMessage,
   ConnectionStatus,
@@ -26,6 +27,7 @@ export class HubTransport implements IMixerTransport {
   private deviceListeners = new Set<(d: Device[]) => void>()
   private statusListeners = new Set<(s: ConnectionStatus) => void>()
   private piListeners = new Set<(m: PiMessage) => void>()
+  private profileListeners = new Set<(p: ProfileList) => void>()
 
   private hello: { id: string; phone: boolean }
 
@@ -79,6 +81,16 @@ export class HubTransport implements IMixerTransport {
     this.post({ type: 'device', cmd })
   }
 
+  sendProfile(cmd: ProfileCommand): void {
+    this.post({ type: 'profile', cmd })
+  }
+
+  /** The profiles saved on the Pi (iPad only). */
+  onProfiles(listener: (p: ProfileList) => void): () => void {
+    this.profileListeners.add(listener)
+    return () => this.profileListeners.delete(listener)
+  }
+
   onEvent(listener: (e: MixerEvent) => void): () => void {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
@@ -114,6 +126,9 @@ export class HubTransport implements IMixerTransport {
   private receive(msg: HubMessage) {
     if (msg.type === 'devices') for (const l of this.deviceListeners) l(msg.devices)
     else if (msg.type === 'pi') for (const l of this.piListeners) l(msg)
+    else if (msg.type === 'profiles')
+      for (const l of this.profileListeners)
+        l({ profiles: msg.profiles, defaultProfileId: msg.defaultProfileId })
     else for (const l of this.listeners) l(msg)
   }
 
