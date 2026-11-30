@@ -99,4 +99,4 @@ echo "address=/#/10.42.0.1" | sudo tee /etc/NetworkManager/dnsmasq-shared.d/l20-
 echo
 echo "Fertig. Nach einem Neustart (sudo reboot) öffnet der Pi das WLAN \"L20\"."
 echo "iPad und Handys: mit \"L20\" verbinden, die Startseite öffnet sich von selbst (sonst http://10.42.0.1)."
-echo "Updates: LAN-Kabel zum Router, dann bash ~/livetrak-l20-web/pi/update.sh"
+echo "Updates: vom Mac mit pi/update-vom-mac.sh (Anleitung pi-update-vom-mac.md)"
